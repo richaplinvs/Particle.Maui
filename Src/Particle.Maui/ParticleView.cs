@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
+using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.Controls;
 using Particle.Maui.ParticleGenerators;
 using Particle.Maui.ParticleRequester;
 using Particle.Maui.Particles;
@@ -35,12 +37,13 @@ namespace Particle.Maui
         private long _onPaintPreviousTotalMillis = 0L;
         private long _updateParticlesDurationMillis = 0L;
 
+        // In SkiaSharp 3, text rendering moved from SKPaint to SKFont
         private readonly SKPaint _debugInfoPaint = new SKPaint()
         {
             Color = SKColors.LightGreen,
-            TextSize = 32,
             Style = SKPaintStyle.StrokeAndFill
         };
+        private readonly SKFont _debugInfoFont = new SKFont() { Size = 32 };
 
         private bool _showDebugInfo;
 
@@ -73,48 +76,24 @@ namespace Particle.Maui
             TouchParticleGenerator = new SimpleParticleGenerator();
             FallingParticleGenerator = new FallingParticleGenerator();
 
-
             // Debug info
             _showDebugInfo = ShowDebugInfo;
             _debugInfoPaint.Color = DebugInfoColor.ToSKColor();
 
-            // TODO: SKGLView Doesn't work in MAUI, do weed to fix this?
-            // SKCanvasView is not fast enough on Android, so let's use an SKGLView 😄
-            // Since there isn't a common interface for both SKCanvasView and SKGLView we're using a bit of indirection
-            //if (UseSKGLView)
-            //{
-            //    var skglView = new SKGLView();
-
-            //    _getCanvasSize = () => skglView.CanvasSize;
-
-            //    _invalidateSurface = () => skglView.InvalidateSurface();
-
-            //    _getEnableTouchEvents = () => skglView.EnableTouchEvents;
-            //    _setEnableTouchEvents = enableTouchEvents => skglView.EnableTouchEvents = enableTouchEvents;
-
-            //    _addTouchHandler = touchHandler => skglView.Touch += touchHandler;
-            //    _removeTouchHandler = touchHandler => skglView.Touch -= touchHandler;
-
-            //    skglView.PaintSurface += SkglViewOnPaintSurface;
-            //    Content = skglView;
-            //}
-            //else
-            //{
             var skCanvasView = new SKCanvasView();
 
-                _getCanvasSize = () => skCanvasView.CanvasSize;
+            _getCanvasSize = () => skCanvasView.CanvasSize;
 
-                _invalidateSurface = () => skCanvasView.InvalidateSurface();
+            _invalidateSurface = () => skCanvasView.InvalidateSurface();
 
-                _getEnableTouchEvents = () => skCanvasView.EnableTouchEvents;
-                _setEnableTouchEvents = enableTouchEvents => skCanvasView.EnableTouchEvents = enableTouchEvents;
+            _getEnableTouchEvents = () => skCanvasView.EnableTouchEvents;
+            _setEnableTouchEvents = enableTouchEvents => skCanvasView.EnableTouchEvents = enableTouchEvents;
 
-                _addTouchHandler = touchHandler => skCanvasView.Touch += touchHandler;
-                _removeTouchHandler = touchHandler => skCanvasView.Touch -= touchHandler;
+            _addTouchHandler = touchHandler => skCanvasView.Touch += touchHandler;
+            _removeTouchHandler = touchHandler => skCanvasView.Touch -= touchHandler;
 
-                skCanvasView.PaintSurface += OnPaintSurface;
-                Content = skCanvasView;
-            //}
+            skCanvasView.PaintSurface += OnPaintSurface;
+            Content = skCanvasView;
         }
 
         protected override void OnParentSet()
@@ -138,8 +117,6 @@ namespace Particle.Maui
 
         private void OnTouch(object sender, SKTouchEventArgs e)
         {
-            // ToDo: detect the finger motion to decide if valid tap or not
-
             switch (e.ActionType)
             {
                 case SKTouchAction.Entered:
@@ -260,14 +237,15 @@ namespace Particle.Maui
                 // Compute particle update duration
                 Interlocked.Exchange(ref _updateParticlesDurationMillis, _stopwatch.ElapsedMilliseconds - _totalElapsedMillis);
 
-                Device.BeginInvokeOnMainThread(() => _invalidateSurface());
+                // Device.BeginInvokeOnMainThread is removed in .NET MAUI — use MainThread instead
+                MainThread.BeginInvokeOnMainThread(() => _invalidateSurface());
             });
             anim.Commit(this, ParticleAnimationName, length: 1000u, rate: AnimationRateMillis, repeat: () => IsActive);
         }
 
         private void StopMainAnimation()
         {
-            this.AbortAnimation(ParticleAnimationName);
+            AnimationExtensions.AbortAnimation(this, ParticleAnimationName);
             _totalElapsedMillis = 0;
             _stopwatch.Reset();
             lock (_particleLock)
@@ -280,13 +258,8 @@ namespace Particle.Maui
 
         private void PauseMainAnimation()
         {
-            this.AbortAnimation(ParticleAnimationName);
+            AnimationExtensions.AbortAnimation(this, ParticleAnimationName);
             _stopwatch.Stop();
-        }
-
-        private void SkglViewOnPaintSurface(object sender, SKPaintGLSurfaceEventArgs e)
-        {
-            OnPaint(e.Surface.Canvas);
         }
 
         private void OnPaintSurface(object sender, SKPaintSurfaceEventArgs e)
@@ -297,7 +270,6 @@ namespace Particle.Maui
         private void OnPaint(SKCanvas canvas)
         {
             canvas.Clear();
-
 
             if (IsActive)
             {
@@ -314,16 +286,20 @@ namespace Particle.Maui
             {
                 var canvasSize = CanvasSize;
                 var scale = (float) (canvasSize.Width / this.Width);
-                _debugInfoPaint.TextSize = 24.0f * scale;
+
+                // In SkiaSharp 3, TextSize moved to SKFont; DrawText now requires an SKFont argument
+                _debugInfoFont.Size = 24.0f * scale;
 
                 canvas.DrawText($"Frame painted every {_stopwatch.ElapsedMilliseconds - _onPaintPreviousTotalMillis:F1}ms",
                     canvasSize.Width * 0.05f,
                     canvasSize.Height * 0.05f,
+                    _debugInfoFont,
                     _debugInfoPaint);
 
                 canvas.DrawText($"Particles updated every {Interlocked.Read(ref _updateParticlesDurationMillis):F1}ms",
                     canvasSize.Width * 0.05f,
-                    canvasSize.Height * 0.05f + (_debugInfoPaint.FontMetrics.XHeight * scale),
+                    canvasSize.Height * 0.05f + (_debugInfoFont.Metrics.XHeight * scale),
+                    _debugInfoFont,
                     _debugInfoPaint);
 
                 _onPaintPreviousTotalMillis = _stopwatch.ElapsedMilliseconds;

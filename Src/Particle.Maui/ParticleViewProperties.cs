@@ -1,4 +1,5 @@
 using System.Linq;
+using Microsoft.Maui.Devices;
 using Particle.Maui.ParticleGenerators;
 using Particle.Maui.Particles;
 using SkiaSharp;
@@ -257,7 +258,8 @@ namespace Particle.Maui
             nameof(UseSKGLView),
             typeof(bool),
             typeof(ParticleView),
-            Device.RuntimePlatform == Device.Android
+            // Device.RuntimePlatform is removed in .NET MAUI — use DeviceInfo instead
+            DeviceInfo.Current.Platform == DevicePlatform.Android
         );
 
         /// <summary>
